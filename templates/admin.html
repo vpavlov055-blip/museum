@@ -1,0 +1,44 @@
+{% extends 'base.html' %}
+{% block content %}
+<h2 class="mb-4">Панель управления ИС (Администратор)</h2>
+
+<div class="card mb-4 shadow-sm">
+    <div class="card-header fw-bold">Добавить позицию в базу инвентаря</div>
+    <div class="card-body">
+        <form method="POST" class="row g-2">
+            <input type="hidden" name="add_item" value="1">
+            <div class="col-md-3"><input type="text" name="title" placeholder="Название" class="form-control" required></div>
+            <div class="col-md-4"><input type="text" name="description" placeholder="Описание" class="form-control" required></div>
+            <div class="col-md-2"><input type="number" name="price" placeholder="Цена/час" class="form-control" required></div>
+            <div class="col-md-2"><input type="number" name="count" placeholder="Кол-во" class="form-control" required></div>
+            <div class="col-md-1"><button type="submit" class="btn btn-primary w-100">+</button></div>
+        </form>
+    </div>
+</div>
+
+<h4>Журнал заявок</h4>
+<table class="table table-bordered bg-white shadow-sm">
+    <thead>
+        <tr>
+            <th>ID</th><th>Клиент</th><th>Инвентарь</th><th>Часы</th><th>Сумма</th><th>Статус</th><th>Действие</th>
+        </tr>
+    </thead>
+    <tbody>
+        {% for o in orders %}
+        <tr>
+            <td>{{ o.id }}</td><td>{{ o.full_name }}</td><td>{{ o.title }}</td>
+            <td>{{ o.hours }}</td><td>{{ o.total_price }} руб.</td><td>{{ o.status }}</td>
+            <td>
+                {% if o.status == 'Активна' %}
+                <form method="POST">
+                    <input type="hidden" name="complete_order" value="1">
+                    <input type="hidden" name="order_id" value="{{ o.id }}">
+                    <button type="submit" class="btn btn-sm btn-outline-success">Принять возврат</button>
+                </form>
+                {% else %}—{% endif %}
+            </td>
+        </tr>
+        {% endfor %}
+    </tbody>
+</table>
+{% endblock %}

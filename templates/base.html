@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <title>ИС Проката Снаряжения</title>
+    <link href="https://jsdelivr.net" rel="stylesheet">
+</head>
+<body class="bg-light">
+<nav class="navbar navbar-expand-lg navbar-dark bg-primary mb-4">
+    <div class="container">
+        <a class="navbar-brand" href="{{ url_for('index') }}">ИС «СпортПрокат»</a>
+        <div class="navbar-nav ms-auto">
+            <a class="nav-link" href="{{ url_for('index') }}">Главная</a>
+            <a class="nav-link" href="{{ url_for('packages') }}">Каталог инвентаря</a>
+            {% if session.get('user_id') %}
+                <a class="nav-link" href="{{ url_for('dashboard') }}">Кабинет ({{ session.get('user_name') }})</a>
+                <a class="nav-link" href="{{ url_for('logout') }}">Выход</a>
+            {% else %}
+                <a class="nav-link" href="{{ url_for('login') }}">Вход</a>
+                <a class="nav-link" href="{{ url_for('register') }}">Регистрация</a>
+            {% endif %}
+            <a class="nav-link text-warning" href="{{ url_for('admin') }}">Админ-панель</a>
+        </div>
+    </div>
+</nav>
+<div class="container">
+    {% with messages = get_flashed_messages() %}
+        {% if messages %}
+            {% for msg in messages %}
+                <div class="alert alert-info">{{ msg }}</div>
+            {% endfor %}
+        {% endif %}
+    {% endwith %}
+    {% block content %}{% endblock %}
+</div>
+</body>
+</html>

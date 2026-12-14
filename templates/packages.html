@@ -1,0 +1,23 @@
+{% extends 'base.html' %}
+{% block content %}
+<h2 class="mb-4">Доступный инвентарь</h2>
+<div class="row">
+    {% for item in items %}
+    <div class="col-md-6 mb-3">
+        <div class="card shadow-sm h-100">
+            <div class="card-body">
+                <h5 class="card-title">{{ item.title }}</h5>
+                <p class="card-text">{{ item.description }}</p>
+                <p class="mb-1"><strong>Тариф:</strong> {{ item.price }} руб./час</p>
+                <p><strong>В наличии:</strong> {{ item.available_count }} шт.</p>
+                {% if item.available_count > 0 %}
+                    <a href="{{ url_for('buy', item_id=item.id) }}" class="btn btn-success">Оформить аренду</a>
+                {% else %}
+                    <button class="btn btn-secondary" disabled>Нет в наличии</button>
+                {% endif %}
+            </div>
+        </div>
+    </div>
+    {% endfor %}
+</div>
+{% endblock %}

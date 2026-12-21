@@ -1,141 +1,168 @@
-import os
-import sqlite3
-import tempfile
 from datetime import datetime
+import os
 from flask import Flask, flash, redirect, render_template_string, request, session
+import pyodbc
 from werkzeug.security import check_password_hash, generate_password_hash
 
 app = Flask(__name__)
 app.secret_key = 'museum_secret_key_v3'
 
-DB_NAME = 'museum.db'
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+DB_FILES = [
+    f for f in os.listdir(BASE_DIR) if f.lower().endswith(('.accdb', '.mdb'))
+]
+DB_PATH = os.path.join(BASE_DIR, DB_FILES[0] if DB_FILES else 'Museum.accdb')
 
 
 def get_db():
-  conn = sqlite3.connect(DB_NAME, timeout=10)
-  conn.row_factory = sqlite3.Row
-  return conn
+  conn_str = (
+      r'DRIVER={Microsoft Access Driver (*.mdb, *.accdb)};'
+      rf'DBQ={DB_PATH};'
+  )
+  return pyodbc.connect(conn_str, autocommit=True)
+
+
+def fetch_all(cursor):
+  cols = [c[0].lower() for c in cursor.description]
+  return [dict(zip(cols, r)) for r in cursor.fetchall()]
+
+
+def fetch_one(cursor):
+  r = cursor.fetchone()
+  if not r:
+    return None
+  cols = [c[0].lower() for c in cursor.description]
+  return dict(zip(cols, r))
 
 
 def init_db():
-  with get_db() as conn:
-    conn.execute('''
-            CREATE TABLE IF NOT EXISTS users (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                full_name TEXT NOT NULL,
-                email TEXT UNIQUE NOT NULL,
-                password TEXT NOT NULL
+  conn = get_db()
+  cur = conn.cursor()
+  tables = [r.table_name.lower() for r in cur.tables(tableType='TABLE')]
+
+  if 'users' not in tables:
+    cur.execute("""
+            CREATE TABLE users (
+                id COUNTER CONSTRAINT PK_users PRIMARY KEY,
+                full_name TEXT(150) NOT NULL,
+                email TEXT(100) NOT NULL CONSTRAINT UQ_users_email UNIQUE,
+                password_hash TEXT(255) NOT NULL
             )
-        ''')
-    conn.execute('''
-            CREATE TABLE IF NOT EXISTS exhibitions (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                title TEXT NOT NULL,
-                category TEXT NOT NULL,
-                description TEXT NOT NULL,
-                price REAL NOT NULL,
-                tickets_left INTEGER NOT NULL
+        """)
+  if 'exhibitions' not in tables:
+    cur.execute("""
+            CREATE TABLE exhibitions (
+                id COUNTER CONSTRAINT PK_exhibitions PRIMARY KEY,
+                title TEXT(200) NOT NULL,
+                category TEXT(100) NOT NULL,
+                description MEMO NOT NULL,
+                price CURRENCY NOT NULL,
+                tickets_left LONG NOT NULL
             )
-        ''')
-    conn.execute('''
-            CREATE TABLE IF NOT EXISTS tickets (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                user_id INTEGER NOT NULL,
-                exhibition_id INTEGER NOT NULL,
-                quantity INTEGER NOT NULL,
-                total_price REAL NOT NULL,
-                status TEXT DEFAULT 'Оплачен',
-                created_at TEXT NOT NULL
+        """)
+  if 'tickets' not in tables:
+    cur.execute("""
+            CREATE TABLE tickets (
+                id COUNTER CONSTRAINT PK_tickets PRIMARY KEY,
+                user_id LONG NOT NULL CONSTRAINT FK_tickets_users REFERENCES users(id),
+                exhibition_id LONG NOT NULL CONSTRAINT FK_tickets_exhibitions REFERENCES exhibitions(id),
+                quantity LONG NOT NULL,
+                total_price CURRENCY NOT NULL,
+                status TEXT(50) NOT NULL,
+                created_at DATETIME NOT NULL
             )
-        ''')
-    cur = conn.execute('SELECT COUNT(*) FROM exhibitions')
-    if cur.fetchone()[0] == 0:
-      conn.executemany(
-          'INSERT INTO exhibitions (title, category, description, price,'
-          ' tickets_left) VALUES (?, ?, ?, ?, ?)',
-          [
-              (
-                  'Основная экспозиция: История края',
-                  'Постоянный зал',
-                  (
-                      'Археологические находки, предметы быта, старинные карты'
-                      ' и документы XVII–XX веков.'
-                  ),
-                  300,
-                  50,
-              ),
-              (
-                  'Выставка «Оружейная слава»',
-                  'Исторический зал',
-                  (
-                      'Уникальная коллекция исторического стрелкового оружия,'
-                      ' мундиров и государственных наград.'
-                  ),
-                  450,
-                  30,
-              ),
-              (
-                  'Галерея русской живописи XIX века',
-                  'Художественный зал',
-                  (
-                      'Подлинные полотна пейзажистов и портретистов из'
-                      ' закрытых фондов музея.'
-                  ),
-                  400,
-                  25,
-              ),
-              (
-                  'Интерактивная экскурсия с гидом',
-                  'Экскурсия',
-                  (
-                      'Двухчасовая обзорная программа по всем залам с'
-                      ' рассказом научного сотрудника.'
-                  ),
-                  650,
-                  15,
-              ),
-              (
-                  'Зал природы и палеонтологии',
-                  'Естествознание',
-                  (
-                      'Редкие минералы региона, диорамы флоры и фауны, кости'
-                      ' древних животных.'
-                  ),
-                  250,
-                  40,
-              ),
-              (
-                  'Выставка «Советский быт и техника»',
-                  'Временная выставка',
-                  (
-                      'Ретро-радиоприемники, фотоаппараты, плакаты и интерьер'
-                      ' квартиры 1960-х годов.'
-                  ),
-                  350,
-                  35,
-              ),
-              (
-                  'Мастер-класс по гончарному делу',
-                  'Интерактив',
-                  (
-                      'Практическое занятие в ремесленной мастерской музея.'
-                      ' Изделие остается участнику.'
-                  ),
-                  800,
-                  10,
-              ),
-              (
-                  'Вечерняя программа «Тайны музейных запасников»',
-                  'Спецпроект',
-                  (
-                      'Закрытый показ редких реставрируемых экспонатов в'
-                      ' сопровождении хранителя.'
-                  ),
-                  950,
-                  12,
-              ),
-          ],
-      )
+        """)
+
+  cur.execute('SELECT COUNT(*) FROM exhibitions')
+  if cur.fetchone()[0] == 0:
+    cur.executemany(
+        'INSERT INTO exhibitions (title, category, description, price,'
+        ' tickets_left) VALUES (?, ?, ?, ?, ?)',
+        [
+            (
+                'Основная экспозиция: История края',
+                'Постоянный зал',
+                (
+                    'Археологические находки, предметы быта, старинные карты и'
+                    ' документы XVII–XX веков.'
+                ),
+                300,
+                50,
+            ),
+            (
+                'Выставка «Оружейная слава»',
+                'Исторический зал',
+                (
+                    'Уникальная коллекция исторического стрелкового оружия,'
+                    ' мундиров и государственных наград.'
+                ),
+                450,
+                30,
+            ),
+            (
+                'Галерея русской живописи XIX века',
+                'Художественный зал',
+                (
+                    'Подлинные полотна пейзажистов и портретистов из закрытых'
+                    ' фондов музея.'
+                ),
+                400,
+                25,
+            ),
+            (
+                'Интерактивная экскурсия с гидом',
+                'Экскурсия',
+                (
+                    'Двухчасовая обзорная программа по всем залам с рассказом'
+                    ' научного сотрудника.'
+                ),
+                650,
+                15,
+            ),
+            (
+                'Зал природы и палеонтологии',
+                'Естествознание',
+                (
+                    'Редкие минералы региона, диорамы флоры и фауны, кости'
+                    ' древних животных.'
+                ),
+                250,
+                40,
+            ),
+            (
+                'Выставка «Советский быт и техника»',
+                'Временная выставка',
+                (
+                    'Ретро-радиоприемники, фотоаппараты, плакаты и интерьер'
+                    ' квартиры 1960-х годов.'
+                ),
+                350,
+                35,
+            ),
+            (
+                'Мастер-класс по гончарному делу',
+                'Интерактив',
+                (
+                    'Практическое занятие в ремесленной мастерской музея.'
+                    ' Изделие остается участнику.'
+                ),
+                800,
+                10,
+            ),
+            (
+                'Вечерняя программа «Тайны музейных запасников»',
+                'Спецпроект',
+                (
+                    'Закрытый показ редких реставрируемых экспонатов в'
+                    ' сопровождении хранителя.'
+                ),
+                950,
+                12,
+            ),
+        ],
+    )
+  cur.close()
+  conn.close()
 
 
 BASE_HTML = """
@@ -248,8 +275,12 @@ def index():
 
 @app.route('/packages')
 def packages():
-  with get_db() as conn:
-    items = conn.execute('SELECT * FROM exhibitions').fetchall()
+  conn = get_db()
+  cur = conn.cursor()
+  cur.execute('SELECT * FROM exhibitions')
+  items = fetch_all(cur)
+  cur.close()
+  conn.close()
   return render_page(
       """
         <h2 style="margin-bottom: 5px;">Каталог выставок, экскурсий и программ</h2>
@@ -264,7 +295,7 @@ def packages():
                 </div>
                 <div style="border-top: 1px solid #e2e8f0; padding-top: 15px; margin-top: 15px;">
                     <div style="display: flex; justify-content: space-between; margin-bottom: 12px;">
-                        <span><strong>Цена:</strong> {{ item.price }} руб.</span>
+                        <span><strong>Цена:</strong> {{ "%.1f"|format(item.price) }} руб.</span>
                         <span><strong>Осталось мест:</strong> {{ item.tickets_left }} шт.</span>
                     </div>
                     {% if item.tickets_left > 0 %}
@@ -296,11 +327,13 @@ def auth():
         flash('Вы вошли как администратор музейного комплекса.')
         return redirect('/admin')
 
-      with get_db() as conn:
-        user = conn.execute(
-            'SELECT * FROM users WHERE email = ?', (email,)
-        ).fetchone()
-      if user and check_password_hash(user['password'], password):
+      conn = get_db()
+      cur = conn.cursor()
+      cur.execute('SELECT * FROM users WHERE email = ?', (email,))
+      user = fetch_one(cur)
+      cur.close()
+      conn.close()
+      if user and check_password_hash(user['password_hash'], password):
         session.clear()
         session['user_id'] = user['id']
         session['user_name'] = user['full_name']
@@ -309,20 +342,24 @@ def auth():
 
     elif action == 'register':
       try:
-        with get_db() as conn:
-          conn.execute(
-              'INSERT INTO users (full_name, email, password) VALUES (?, ?, ?)',
-              (
-                  request.form['full_name'],
-                  request.form['email'].strip(),
-                  generate_password_hash(request.form['password']),
-              ),
-          )
+        conn = get_db()
+        cur = conn.cursor()
+        cur.execute(
+            'INSERT INTO users (full_name, email, password_hash) VALUES (?, ?,'
+            ' ?)',
+            (
+                request.form['full_name'],
+                request.form['email'].strip(),
+                generate_password_hash(request.form['password']),
+            ),
+        )
+        cur.close()
+        conn.close()
         flash(
             'Регистрация успешно завершена! Теперь войдите в систему через'
             ' форму слева.'
         )
-      except sqlite3.IntegrityError:
+      except pyodbc.IntegrityError:
         flash('Пользователь с таким Email уже зарегистрирован.')
 
   return render_page("""
@@ -356,6 +393,8 @@ def auth():
             </div>
         </div>
     """)
+
+
 @app.route('/logout')
 def logout():
   session.clear()
@@ -367,35 +406,39 @@ def buy(item_id):
   if 'user_id' not in session:
     flash('Для оформления билета необходимо войти или зарегистрироваться.')
     return redirect('/auth')
-  with get_db() as conn:
-    item = conn.execute(
-        'SELECT * FROM exhibitions WHERE id = ?', (item_id,)
-    ).fetchone()
-    if request.method == 'POST' and item:
-      qty = int(request.form['quantity'])
-      if qty <= item['tickets_left']:
-        total = item['price'] * qty
-        now = datetime.now().strftime('%d.%m.%Y %H:%M')
-        conn.execute(
-            'INSERT INTO tickets (user_id, exhibition_id, quantity,'
-            ' total_price, created_at) VALUES (?, ?, ?, ?, ?)',
-            (session['user_id'], item_id, qty, total, now),
-        )
-        conn.execute(
-            'UPDATE exhibitions SET tickets_left = tickets_left - ? WHERE id = ?',
-            (qty, item_id),
-        )
-        flash('Электронный билет успешно оформлен!')
-        return redirect('/dashboard')
-      else:
-        flash('Недостаточно свободных билетов.')
+  conn = get_db()
+  cur = conn.cursor()
+  cur.execute('SELECT * FROM exhibitions WHERE id = ?', (item_id,))
+  item = fetch_one(cur)
+  if request.method == 'POST' and item:
+    qty = int(request.form['quantity'])
+    if qty <= item['tickets_left']:
+      total = float(item['price']) * qty
+      now = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+      cur.execute(
+          'INSERT INTO tickets (user_id, exhibition_id, quantity, total_price,'
+          ' status, created_at) VALUES (?, ?, ?, ?, ?, ?)',
+          (session['user_id'], item_id, qty, total, 'Оплачен', now),
+      )
+      cur.execute(
+          'UPDATE exhibitions SET tickets_left = tickets_left - ? WHERE id = ?',
+          (qty, item_id),
+      )
+      cur.close()
+      conn.close()
+      flash('Электронный билет успешно оформлен!')
+      return redirect('/dashboard')
+    else:
+      flash('Недостаточно свободных билетов.')
+  cur.close()
+  conn.close()
   return render_page(
       """
         <div class="card" style="max-width:480px; margin:auto;">
             <h2>Оформление электронного билета</h2>
             <p><strong>Программа:</strong> {{ item.title }}</p>
             <p><strong>Категория:</strong> {{ item.category }}</p>
-            <p><strong>Стоимость 1 билета:</strong> {{ item.price }} руб.</p>
+            <p><strong>Стоимость 1 билета:</strong> {{ "%.1f"|format(item.price) }} руб.</p>
             <form method="POST">
                 <label>Количество билетов</label>
                 <input type="number" name="quantity" min="1" max="{{ item.tickets_left }}" value="1" required>
@@ -406,20 +449,23 @@ def buy(item_id):
       item=item,
   )
 
-
 @app.route('/dashboard')
 def dashboard():
   if 'user_id' not in session:
     return redirect('/auth')
-  with get_db() as conn:
-    orders = conn.execute(
-        """
-            SELECT tickets.*, exhibitions.title FROM tickets 
-            JOIN exhibitions ON tickets.exhibition_id = exhibitions.id 
-            WHERE tickets.user_id = ? ORDER BY tickets.id DESC
-        """,
-        (session['user_id'],),
-    ).fetchall()
+  conn = get_db()
+  cur = conn.cursor()
+  cur.execute(
+      """
+        SELECT tickets.*, exhibitions.title FROM tickets 
+        INNER JOIN exhibitions ON tickets.exhibition_id = exhibitions.id 
+        WHERE tickets.user_id = ? ORDER BY tickets.id DESC
+    """,
+      (session['user_id'],),
+  )
+  orders = fetch_all(cur)
+  cur.close()
+  conn.close()
   return render_page(
       """
         <h2>Личный кабинет посетителя</h2>
@@ -431,7 +477,7 @@ def dashboard():
                 <td><strong>#{{ o.id }}</strong></td>
                 <td>{{ o.title }}</td>
                 <td>{{ o.quantity }} шт.</td>
-                <td>{{ o.total_price }} руб.</td>
+                <td>{{ "%.1f"|format(o.total_price) }} руб.</td>
                 <td>{{ o.created_at }}</td>
                 <td>{{ o.status }}</td>
             </tr>
@@ -450,34 +496,38 @@ def dashboard():
 def admin():
   if not session.get('is_admin'):
     return redirect('/auth')
-  with get_db() as conn:
-    if request.method == 'POST':
-      if 'add_item' in request.form:
-        conn.execute(
-            'INSERT INTO exhibitions (title, category, description, price,'
-            ' tickets_left) VALUES (?, ?, ?, ?, ?)',
-            (
-                request.form['title'],
-                request.form['category'],
-                request.form['description'],
-                float(request.form['price']),
-                int(request.form['count']),
-            ),
-        )
-        flash('Новая выставка опубликована в каталоге!')
-      elif 'use_ticket' in request.form:
-        tid = request.form['ticket_id']
-        conn.execute(
-            "UPDATE tickets SET status = 'Использован (проход разрешен)' WHERE"
-            ' id = ?',
-            (tid,),
-        )
-        flash('Билет погашен на контроле!')
-    orders = conn.execute("""
-            SELECT tickets.*, users.full_name, exhibitions.title FROM tickets 
-            JOIN users ON tickets.user_id = users.id 
-            JOIN exhibitions ON tickets.exhibition_id = exhibitions.id ORDER BY tickets.id DESC
-        """).fetchall()
+  conn = get_db()
+  cur = conn.cursor()
+  if request.method == 'POST':
+    if 'add_item' in request.form:
+      cur.execute(
+          'INSERT INTO exhibitions (title, category, description, price,'
+          ' tickets_left) VALUES (?, ?, ?, ?, ?)',
+          (
+              request.form['title'],
+              request.form['category'],
+              request.form['description'],
+              float(request.form['price']),
+              int(request.form['count']),
+          ),
+      )
+      flash('Новая выставка опубликована в каталоге!')
+    elif 'use_ticket' in request.form:
+      tid = int(request.form['ticket_id'])
+      cur.execute(
+          "UPDATE tickets SET status = 'Использован (проход разрешен)' WHERE id"
+          ' = ?',
+          (tid,),
+      )
+      flash('Билет погашен на контроле!')
+  cur.execute("""
+        SELECT tickets.*, users.full_name, exhibitions.title FROM (tickets 
+        INNER JOIN users ON tickets.user_id = users.id) 
+        INNER JOIN exhibitions ON tickets.exhibition_id = exhibitions.id ORDER BY tickets.id DESC
+    """)
+  orders = fetch_all(cur)
+  cur.close()
+  conn.close()
   return render_page(
       """
         <h2>Панель управления ИС Музея</h2>
@@ -502,7 +552,7 @@ def admin():
                 <td>{{ o.full_name }}</td>
                 <td>{{ o.title }}</td>
                 <td>{{ o.quantity }}</td>
-                <td>{{ o.total_price }} руб.</td>
+                <td>{{ "%.1f"|format(o.total_price) }} руб.</td>
                 <td>{{ o.status }}</td>
                 <td>
                     {% if o.status == 'Оплачен' %}
